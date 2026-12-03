@@ -1,6 +1,8 @@
 /* Blackboard Question Editor: user interface. No framework, no build step. */
 (function () {
   'use strict';
+  /* Keys that confirm or edit an IME composition (Japanese, Chinese, Korean …) are left to the IME. keyCode 229 covers Safari. */
+  const composing = (e) => e.isComposing || e.keyCode === 229;
   const BQ = globalThis.BQ;
   const STORE_KEY = 'bbqe:project:v1';
   const UI_KEY = 'bbqe:ui:v1';
@@ -57,7 +59,8 @@
     if (!srQueue.includes(msg)) srQueue.push(msg);
     clearTimeout(srTimer);
     srTimer = setTimeout(() => {
-      const el = document.getElementById('sr-status');
+      // While a modal dialog is open the rest of the page is inert and silent, so speak from inside the dialog.
+      const el = document.querySelector('#modal-root > dialog[open] [data-role="sr"]') || document.getElementById('sr-status');
       if (!el) return;
       const text = srQueue.join(' ');
       srQueue = [];
@@ -419,7 +422,6 @@
   document.addEventListener('keydown', (e) => {
     const mod = e.ctrlKey || e.metaKey;
     if (mod && !e.shiftKey && (e.key === 's' || e.key === 'S')) { e.preventDefault(); saveProject(); return; }
-    if (e.key === 'Escape' && $('.modal-backdrop')) { closeModal(); return; }
     const t = e.target.closest && e.target.closest('.rt');
     if (!t) return;
     if (mod && !e.shiftKey && !e.altKey) {
@@ -732,6 +734,7 @@
           type: 'text', class: 'inp', value: a, placeholder, 'aria-label': label + ' ' + (idx + 1),
           oninput: (e) => { arr[idx] = e.target.value; touch(card, q); },
           onkeydown: (e) => {
+            if (composing(e)) return;
             if (e.key === 'Enter' && !(e.ctrlKey || e.metaKey)) { e.preventDefault(); arr.splice(idx + 1, 0, ''); redraw(idx + 1); touch(card, q); }
             else if (e.key === 'Backspace' && !arr[idx] && arr.length > 1) { e.preventDefault(); arr.splice(idx, 1); redraw(Math.max(0, idx - 1)); touch(card, q); }
           }
@@ -1395,58 +1398,71 @@
   }
 
   /* ---------- modal & toast ---------- */
-  let lastFocus = null;
+  /* Dialogs are native <dialog> elements opened with showModal(). The browser makes the page behind inert,
+     keeps Tab inside, closes on Esc (and the Android back gesture), and returns focus to the control that
+     opened it, so none of that is written by hand here. closedby="any" adds closing by clicking outside;
+     Safari lacks it, so openModal adds the same behaviour by script there. */
+  const HAS_CLOSEDBY = typeof HTMLDialogElement !== 'undefined' && 'closedBy' in HTMLDialogElement.prototype;
+  const openDialog = () => $('#modal-root > dialog[open]');
   function buildActions(actions) {
     return actions.map(a => h('button', { type: 'button', class: 'btn' + (a.primary ? ' primary' : '') + (a.danger ? ' danger' : ''), disabled: !!a.disabled, onclick: a.onclick, text: a.label }));
   }
   function openModal(o) {
     closeModal();
-    lastFocus = document.activeElement;
     const titleId = 'm-' + Math.random().toString(36).slice(2);
-    const modal = h('div', { class: 'modal' + (o.wide ? ' wide' : ''), role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': titleId },
-      h('h2', { id: titleId, text: o.title }),
+    const modal = h('dialog', { class: 'modal' + (o.wide ? ' wide' : ''), closedby: 'any', 'aria-labelledby': titleId },
+      h('h1', { class: 'modal-title', id: titleId, text: o.title }),
       o.icon ? h('div', { class: 'modal-msg' }, h('span', { class: 'sico ' + o.icon, 'aria-hidden': 'true' }), h('div', { class: 'modal-msg-body' }, o.body)) : o.body,
-      o.customActions || h('div', { class: 'modal-actions' }, buildActions(o.actions || [])));
-    const bd = h('div', { class: 'modal-backdrop', onmousedown: (e) => { if (e.target === bd) closeModal(); } }, modal);
-    // Keep Tab and Shift+Tab inside the dialog (the page behind is inert, see setBackgroundInert).
-    modal.addEventListener('keydown', (e) => {
-      if (e.key !== 'Tab') return;
-      const items = Array.from(modal.querySelectorAll('a[href], button, input, select, textarea, summary, [tabindex]'))
-        .filter(el => !el.disabled && el.tabIndex >= 0 && el.getClientRects().length);
-      if (!items.length) return;
-      const first = items[0], last = items[items.length - 1];
-      if (e.shiftKey && (document.activeElement === first || !modal.contains(document.activeElement))) { e.preventDefault(); last.focus(); }
-      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
-    });
-    $('#modal-root').append(bd);
-    setBackgroundInert(true);
-    const f = modal.querySelector('textarea, input, .btn.primary, .btn');
-    if (f) f.focus();
-  }
-  /** While a dialog is open, everything else on the page can't be clicked, focused or read by screen readers. */
-  function setBackgroundInert(on) {
-    Array.from(document.body.children).forEach(el => {
-      // toast-root stays live so messages shown while a dialog is open are still announced
-      if (el.id === 'modal-root' || el.id === 'toast-root' || el.tagName === 'SCRIPT') return;
-      if (on) el.setAttribute('inert', ''); else el.removeAttribute('inert');
-    });
+      o.customActions || h('div', { class: 'modal-actions' }, buildActions(o.actions || [])),
+      // The page behind a modal dialog is inert, so #sr-status can't speak while it is open; announce() uses this one instead.
+      h('div', { class: 'sr-only', role: 'status', 'aria-live': 'polite', 'data-role': 'sr' }));
+    if (!HAS_CLOSEDBY) {
+      // Press and release must both land outside the box, so a text selection dragged onto the backdrop doesn't close it.
+      const outside = (e) => { const r = modal.getBoundingClientRect(); return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom; };
+      let downOutside = false;
+      modal.addEventListener('pointerdown', (e) => { downOutside = outside(e); });
+      modal.addEventListener('pointerup', (e) => { if (downOutside && outside(e)) modal.close(); });
+    }
+    // However it closes (a button, Esc, the back gesture or a click outside), take it out of the page.
+    modal.addEventListener('close', () => { modal.remove(); flushToasts(); });
+    // Start in the first field; otherwise on the main button, or on the safe choice when one button is destructive.
+    const f = modal.querySelector('textarea, input') ||
+      (modal.querySelector('.modal-actions .btn.danger') ? modal.querySelector('.modal-actions .btn:not(.danger)') : null) ||
+      modal.querySelector('.btn.primary, .btn');
+    if (f) f.setAttribute('autofocus', '');
+    $('#modal-root').append(modal);
+    modal.showModal();
   }
   function closeModal() {
-    const root = $('#modal-root');
-    if (!root.firstChild) return;
-    root.replaceChildren();
-    setBackgroundInert(false);
-    if (lastFocus && lastFocus.focus) lastFocus.focus();
+    const d = openDialog();
+    if (d) d.close();
   }
   /* A toast with an action (Undo) has no time limit: it stays until it is used, dismissed, or replaced by the
      next one, and Ctrl+Z (⌘Z) runs it from anywhere outside a text field, so keyboard users never race a timer. */
   const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
   let pendingUndo = null;
+  // A toast raised while a dialog is open would sit behind it, unseen and unread, so it waits until the dialog closes.
+  let heldToasts = [];
+  function flushToasts() { const held = heldToasts; heldToasts = []; held.forEach(args => toast(...args)); }
   function toast(msg, actionLabel, action) {
+    if (openDialog()) { heldToasts.push([msg, actionLabel, action]); return; }
     const root = $('#toast-root');
     const t = h('div', { class: 'toast' }, h('span', { text: msg }));
     announce(actionLabel ? msg + ' ' + actionLabel + ' with ' + (IS_MAC ? 'Command Z' : 'Control Z') + '.' : msg);
-    const dismiss = () => { t.remove(); if (pendingUndo && pendingUndo.toast === t) pendingUndo = null; };
+    let returnTo = null;
+    t.addEventListener('focusin', (e) => { if (!t.contains(e.relatedTarget)) returnTo = e.relatedTarget; });
+    const dismiss = () => {
+      // If focus is on this toast's buttons, move it on (to the next toast, or back where it came from) so it isn't lost.
+      const hadFocus = t.contains(document.activeElement);
+      const next = hadFocus && Array.from(root.children).find(o => o !== t && o.querySelector('button'));
+      t.remove();
+      if (pendingUndo && pendingUndo.toast === t) pendingUndo = null;
+      if (hadFocus) {
+        if (next) next.querySelector('button').focus();
+        else if (returnTo && returnTo.isConnected) returnTo.focus();
+        else $('#main').focus();
+      }
+    };
     if (actionLabel) {
       if (pendingUndo) pendingUndo.toast.remove();
       const run = () => { dismiss(); action(); };
@@ -1463,7 +1479,7 @@
   const isTextEntry = (el) => !!el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
   document.addEventListener('keydown', (e) => {
     if (!pendingUndo || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'z') return;
-    if (isTextEntry(e.target) || $('.modal-backdrop')) return; // text fields keep their own undo
+    if (isTextEntry(e.target) || openDialog()) return; // text fields keep their own undo
     e.preventDefault();
     pendingUndo.run();
   });
@@ -1475,11 +1491,11 @@
       wide: true,
       body: [
         h('p', null, 'Write questions here, then download a .txt file and use ', h('b', null, 'Upload questions from file'), ' inside a Blackboard Ultra test. The file follows Blackboard’s tab-delimited format, so it also works in the Original course view.'),
-        h('h3', null, 'Two ways to write'),
+        h('h2', null, 'Two ways to write'),
         h('ul', null,
           h('li', null, h('b', null, 'Form'), ': one card per question. Select a letter bubble to mark the correct answer. Press Enter in a choice to add the next one, and Ctrl+Enter (⌘+Enter) to start a new question of the same type.'),
           h('li', null, h('b', null, 'Text'), ': type or paste a whole quiz, for example from Word. The cheat sheet under the editor shows every type. Both views edit the same questions.')),
-        h('h3', null, 'Formatting'),
+        h('h2', null, 'Formatting'),
         h('p', null, 'In Form mode the fields show formatting the way students will see it. Select some text and use the toolbar or a shortcut. To edit a formula, click it, or put the cursor right beside it and press Ctrl+M (⌘M). In Text mode, type the markers instead.'),
         h('div', { class: 'tbl-wrap' }, h('table', { class: 'help-table' }, h('tbody', null,
           h('tr', null, h('th', null, 'Form mode'), h('th', null, 'Text mode: type this'), h('th', null, 'To get')),
@@ -1488,13 +1504,13 @@
           h('tr', null, h('td', null, 'x² / x₂'), h('td', null, h('code', { text: 'x^2^  H~2~O' })), h('td', null, 'superscript, subscript')),
           h('tr', null, h('td', null, '∑ math or Ctrl+M'), h('td', null, h('code', { text: '$\\frac{1}{2}$  $$E=mc^2$$' })), h('td', null, 'math in LaTeX')),
           h('tr', null, h('td', null, '(just type it)'), h('td', null, h('code', { text: '\\*  \\_  \\$' })), h('td', null, 'a literal *, _ or $'))))),
-        h('h3', null, 'Question types Blackboard Ultra can upload'),
+        h('h2', null, 'Question types Blackboard Ultra can upload'),
         h('div', { class: 'tbl-wrap' }, h('table', { class: 'help-table' }, h('tbody', null,
           h('tr', null, h('th', null, 'Code'), h('th', null, 'Type'), h('th', null, 'Text-mode tag')),
           row('MC', 'Multiple choice', '[MC]'), row('MA', 'Multiple answer', '[MA]'), row('TF', 'True / False', '[TF]'),
           row('ESS', 'Essay', '[ESS] or Type: E'), row('MAT', 'Matching', '[MAT] or Type: MT'), row('FIB', 'Fill in the blank', '[FIB] or Type: F'),
           row('FIB_PLUS', 'Fill in multiple blanks', '[FMB]'), row('NUM', 'Numeric', '[NUM]')))),
-        h('h3', null, 'Good to know'),
+        h('h2', null, 'Good to know'),
         h('ul', null,
           h('li', null, 'Blackboard skips any question with an error and uploads the rest. This editor flags those problems before you download.'),
           h('li', null, 'Feedback and pictures go into the question bank (.zip) only, because the .txt upload format has no place for them. Points can’t be set in either file; the bank gives each question 1 point.'),
@@ -1516,7 +1532,7 @@
     const item = (name, url, what) => h('li', null,
       h('a', { href: url, target: '_blank', rel: 'noopener noreferrer', text: name }),
       h('span', { class: 'what', text: what }));
-    const group = (title, items) => [h('h3', { text: title }), h('ul', { class: 'credits-list' }, items)];
+    const group = (title, items) => [h('h2', { text: title }), h('ul', { class: 'credits-list' }, items)];
     openModal({
       title: 'Credits',
       wide: true,

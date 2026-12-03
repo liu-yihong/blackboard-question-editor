@@ -3,6 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<!-- Follow the phone or computer's text-size setting (sizes in css/app.css are in rem, so everything scales with it). -->
+<meta name="text-scale" content="scale">
 <title>Blackboard Question Editor</title>
 <meta name="description" content="Write test questions in a form or plain-text editor, check them, and export a file for Blackboard Ultra's Upload questions from file. Runs entirely in your browser.">
 <!--
@@ -249,6 +251,7 @@ Incorrect feedback: Compare the Price column.</pre>
   </div>
 </footer>
 
+<!-- Dialogs (native <dialog>, opened with showModal()) are added here by js/app.js openModal(). -->
 <div id="modal-root"></div>
 <div id="toast-root" class="toast-root" role="region" aria-label="Messages"></div>
 <!-- One place for screen-reader announcements (js/app.js announce()); toasts and status changes are read from here. -->

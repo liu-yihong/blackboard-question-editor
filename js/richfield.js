@@ -30,6 +30,10 @@
  */
 (function () {
   'use strict';
+  /* While an input method (Japanese, Chinese, Korean …) is composing, Enter confirms the candidate and
+     Backspace edits it. Those keys must reach the IME, not run our shortcuts. Safari can report
+     isComposing as false on the confirming Enter, but keyCode is still 229 then. */
+  const composing = (e) => e.isComposing || e.keyCode === 229;
   const BQ = (globalThis.BQ = globalThis.BQ || {});
 
   const IMG_TAG_RE = /<img\b((?:\s+(?:[^<>"']|"[^"]*"|'[^']*')*)?)\s*\/?>/gi;
@@ -639,6 +643,7 @@
           el('button', { type: 'button', class: 'btn small', text: 'Cancel', onclick: () => closePanel(true) }),
           el('button', { type: 'button', class: 'btn small primary', text: chip ? 'Update' : 'Insert', onclick: commit })));
       panel.addEventListener('keydown', (e) => {
+        if (composing(e)) return;
         if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closePanel(true); }
         if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); commit(); }
       });
@@ -682,6 +687,7 @@
 
     /* ----- keyboard, paste, drop ----- */
     root.addEventListener('keydown', (e) => {
+        if (composing(e)) return;
       const mod = e.ctrlKey || e.metaKey;
       if (mod && !e.altKey && !e.shiftKey) {
         const k = e.key.toLowerCase();
@@ -927,6 +933,7 @@
       w.addEventListener('focusin', (e) => { if (e.target.matches('td,th')) { current = e.target; w.classList.add('active'); syncTextBtns(); } });
       w.addEventListener('focusout', (e) => { if (!w.contains(e.relatedTarget)) w.classList.remove('active'); });
       w.addEventListener('keydown', (e) => {
+        if (composing(e)) return;
         const cell = e.target.closest && e.target.closest('td,th');
         if (!cell) return;
         const r = cell.parentNode.rowIndex, c = cell.cellIndex;
@@ -1047,6 +1054,7 @@
           el('button', { type: 'button', class: 'btn small danger', text: 'Remove', onclick: () => { closePanel(); w.remove(); changed(); root.focus(); } }),
           el('button', { type: 'button', class: 'btn small primary', text: 'Done', onclick: () => closePanel(true) })));
       panel.addEventListener('keydown', (e) => {
+        if (composing(e)) return;
         if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closePanel(true); }
         if (e.key === 'Enter' && e.target === alt) { e.preventDefault(); closePanel(true); }
       });
