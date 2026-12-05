@@ -251,7 +251,8 @@
         return;
       }
       gap = wasGap;
-      append(t);
+      // keep the indent of a nested "  - item" so the bullet list keeps its levels
+      append(/^[ \t]+[-*+][ \t]/.test(raw) ? raw.replace(/\s+$/, '') : t);
       gap = false;
     });
     finish();

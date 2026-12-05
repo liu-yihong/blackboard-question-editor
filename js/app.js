@@ -1181,6 +1181,7 @@
     const qs = BQ.plain.parse([
       '1. Formatting test: **bold**, _italic_, x^2^, H~2~O, and a line break.',
       'This is the second line.',
+      'A bulleted list:', '- first point', '  - a nested point', '- second point',
       '*a. **Bold choice** (correct)', 'b. Plain choice', '',
       '2. Math test: $\\frac{a}{b} + \\sqrt{x^2+1} \\le \\pi r^2$',
       '*a. $\\alpha \\cdot \\beta$ (correct)', 'b. alpha times beta', '',
@@ -1196,6 +1197,7 @@
         h('p', null, 'Upload formatting-test.txt into a practice test in Blackboard Ultra and look at the three questions.'),
         h('ul', null,
           h('li', null, 'If you see tags such as <strong> or <br>, switch Formatting to Plain text.'),
+          h('li', null, 'If question 1’s bulleted list shows as plain lines, Blackboard dropped the list. Its text is still there.'),
           h('li', null, 'If the equations look wrong, switch Math to Unicode text.'),
           h('li', null, 'If accented letters look garbled, tell your Blackboard support team the file is UTF-8.')),
         h('p', { class: 'fineprint' }, 'If nothing downloaded, this page is running inside a preview that blocks downloads. Open the hosted version instead.')
@@ -1502,9 +1504,10 @@
           h('tr', null, h('td', null, 'B or Ctrl+B'), h('td', null, h('code', { text: '**bold**  __bold__' })), h('td', null, h('b', null, 'bold'))),
           h('tr', null, h('td', null, 'I or Ctrl+I'), h('td', null, h('code', { text: '_italic_  *italic*' })), h('td', null, h('i', null, 'italic'))),
           h('tr', null, h('td', null, '(paste it in)'), h('td', null, h('code', { text: '~~struck~~' })), h('td', null, h('s', null, 'struck'))),
+          h('tr', null, h('td', null, '(paste it in)'), h('td', null, h('code', { text: '- item   (indent 2 spaces to nest)' })), h('td', null, '• item')),
           h('tr', null, h('td', null, 'x² / x₂'), h('td', null, h('code', { text: 'x^2^  H~2~O' })), h('td', null, 'superscript, subscript')),
           h('tr', null, h('td', null, '∑ math or Ctrl+M'), h('td', null, h('code', { text: '$\\frac{1}{2}$  $$E=mc^2$$' })), h('td', null, 'math in LaTeX')),
-          h('tr', null, h('td', null, '(just type it)'), h('td', null, h('code', { text: '\\*  \\_  \\$' })), h('td', null, 'a literal *, _ or $'))))),
+          h('tr', null, h('td', null, '(just type it)'), h('td', null, h('code', { text: '\\*  \\_  \\$  \\-' })), h('td', null, 'a literal *, _, $ or -'))))),
         h('h2', null, 'Question types Blackboard Ultra can upload'),
         h('div', { class: 'tbl-wrap' }, h('table', { class: 'help-table' }, h('tbody', null,
           h('tr', null, h('th', null, 'Code'), h('th', null, 'Type'), h('th', null, 'Text-mode tag')),

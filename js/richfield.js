@@ -179,7 +179,11 @@
   /* ---------- inline formatting: DOM → markup ---------- */
 
   const ENTITY_AT = /^&(#\d+|#x[0-9a-fA-F]+|[a-zA-Z]+);/;
-  const ESCAPABLE = '\\*_$^~`[]=;|<&#';
+  const ESCAPABLE = '\\*_$^~`[]=;|<&#+-';
+  /** A typed "- ", "+ " or "* " at the start of a line would make a bullet: escape it. */
+  function escLineStarts(s, atStart) {
+    return s.replace(/(^|\n)([ \t]*)([-+*])(?=[ \t])/g, (m, nl, ws, c) => (nl || atStart ? nl + ws + '\\' + c : m));
+  }
   const isAlnum = (c) => !!c && /[\p{L}\p{N}]/u.test(c);
   const isSpace = (c) => !!c && /\s/.test(c);
   /**
@@ -249,7 +253,33 @@
       emitted = true;
       afterBlock = true;
     };
-    const sub = (n) => serializeChildren(n, { inline: o.inline, pictureMarkup: o.pictureMarkup, tableMarkup: o.tableMarkup });
+    const atLineStart = () => !o.inline && (!emitted || afterBlock || out.endsWith('\n'));
+    const subOpts = (extra) => Object.assign({ inline: o.inline, htmlLists: o.htmlLists, pictureMarkup: o.pictureMarkup, tableMarkup: o.tableMarkup }, extra);
+    const sub = (n, extra) => serializeChildren(n, subOpts(extra));
+    /*
+     * A <ul> becomes "- item" lines (one nested level as "  - item"), the way it is typed in
+     * Text mode; a line break inside an item is written as <br>. Anything that shape can't hold
+     * (deeper nesting, a numbered list inside) stays as HTML, as before.
+     */
+    const bulletLines = (ul, depth) => {
+      const lines = [];
+      for (const li of Array.from(ul.children)) {
+        if (li.localName !== 'li') continue;
+        const nested = Array.from(li.children).filter(c => c.localName === 'ul' || c.localName === 'ol');
+        const own = li.cloneNode(true);
+        Array.from(own.children).forEach(c => { if (c.localName === 'ul' || c.localName === 'ol') c.remove(); });
+        const text = sub(own).trim().replace(/[ \t]*\n[ \t]*/g, '<br>');   // Shift+Enter inside an item
+        if (!text && nested.length) return null;
+        if (text) lines.push('  '.repeat(depth) + '- ' + text);
+        for (const n of nested) {
+          if (n.localName === 'ol' || depth >= 1) return null;
+          const more = bulletLines(n, depth + 1);
+          if (!more) return null;
+          lines.push(...more);
+        }
+      }
+      return lines;
+    };
     const wrap = (tags, inner) => {
       if (!inner.trim()) return inner;
       const lead = /^\s*/.exec(inner)[0], trail = /\s*$/.exec(inner)[0];
@@ -260,7 +290,7 @@
     const walk = (parent, isRoot) => {
       const kids = Array.from(parent.childNodes);
       kids.forEach((k, i) => {
-        if (k.nodeType === 3) { add(escText(cleanText(k.data))); return; }
+        if (k.nodeType === 3) { add(escLineStarts(escText(cleanText(k.data)), atLineStart())); return; }
         if (k.nodeType !== 1) return;
         const kind = k.dataset && k.dataset.kind;
         const t = k.localName;
@@ -308,8 +338,12 @@
           block(tableMarkup({ head, align: 'left', aligns, rows: rows.map(r => r.map(c => sub(c).replace(/\s+/g, ' ').trim())) }));
           return;
         }
+        if (t === 'ul' && !o.inline && !o.htmlLists) {
+          const lines = bulletLines(k, 0);
+          if (lines && lines.length) { block(lines.join('\n')); return; }
+        }
         if (t === 'ul' || t === 'ol') {
-          const items = Array.from(k.children).filter(c => c.localName === 'li').map(li => sub(li).trim()).filter(Boolean);
+          const items = Array.from(k.children).filter(c => c.localName === 'li').map(li => sub(li, { htmlLists: true }).trim()).filter(Boolean);
           if (!items.length) return;
           if (o.inline) { add(items.join('; ')); return; }
           block('<' + t + '>' + items.map(x => '<li>' + x.replace(/\n/g, '<br>') + '</li>').join('') + '</' + t + '>');
@@ -326,9 +360,11 @@
         styleTags(k).forEach(x => { if (!tags.includes(x)) tags.push(x); });
         if (tags.length) { add(wrap(tags, sub(k))); return; }
         if (/^(div|p|h[1-6]|blockquote|pre|li|tr)$/.test(t)) {
-          if (emitted && !out.endsWith('\n')) add(o.inline ? ' ' : '\n');
+          if (emitted && !out.endsWith('\n') && !afterBlock) add(o.inline ? ' ' : '\n');
           walk(k, false);
           if (/^(p|h[1-6]|blockquote|pre)$/.test(t) && k.nextSibling && !o.inline) add('\n');
+          // text after a <div> line starts a new line (the editor makes one when you leave a list)
+          else if (t === 'div' && !o.inline && emitted && !out.endsWith('\n')) afterBlock = true;
           return;
         }
         walk(k, false);
@@ -716,8 +752,14 @@
       if (e.key === 'Enter' && !inCell) {
         e.preventDefault();
         if (multiline && !mod) {
-          // a line break, plus a placeholder <br> when it lands at the very end
-          document.execCommand('insertLineBreak');
+          // In a bulleted list, Enter starts the next item (and leaves the list from an empty one);
+          // Shift+Enter is a line break inside the item.
+          const sel = getSelection();
+          const at = sel && sel.anchorNode ? (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement) : null;
+          const li = at && at.closest ? at.closest('li') : null;
+          if (li && root.contains(li) && !e.shiftKey) document.execCommand('insertParagraph');
+          // otherwise a line break, plus a placeholder <br> when it lands at the very end
+          else document.execCommand('insertLineBreak');
           changed();
         }
       }

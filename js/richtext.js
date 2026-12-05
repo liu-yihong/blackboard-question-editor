@@ -4,8 +4,9 @@
  *   **bold**   _italic_   ^superscript^   ~subscript~   `code`
  *   also as in Markdown: *italic*   __bold__   ***bold italic***   ~~strikethrough~~
  *   $inline math$   $$display math$$   (LaTeX)
+ *   lines starting with "- " (or "* ", "+ ") form a bulleted list; indent two spaces to nest
  *   a small, sanitized set of HTML tags (<u>, <br>, <a href>, tables, MathML …)
- *   a backslash escapes a marker:  \*  \_  \$  \^  \~  \`  \[  \]  \;
+ *   a backslash escapes a marker:  \*  \_  \$  \^  \~  \`  \[  \]  \;  \-  \+
  *
  * The same markup is what you type in Text mode, so Form and Text mode share
  * one representation and stay in sync without lossy conversions.
@@ -35,7 +36,7 @@
   ]);
   const TAG_RE = /<(\/?)([a-zA-Z][a-zA-Z0-9]*)((?:\s+(?:[^<>"']|"[^"]*"|'[^']*')*)?)\s*>/g;
   const ATTR_RE = /([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*(?:=\s*("[^"]*"|'[^']*'|[^\s"'>]+))?/g;
-  const ESCAPABLE = '\\*_$^~`[]=;|<&#';
+  const ESCAPABLE = '\\*_$^~`[]=;|<&#+-';
 
   function escapeHtml(s) {
     return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -156,6 +157,42 @@
     return -1;
   }
   /** Replace runs of |-delimited lines with table markup (tags are emitted as tokens). */
+  /* ---------- - bullet lists ---------- */
+  /*
+   * Consecutive lines that start with "- ", "* " or "+ " become a bulleted list; an item indented
+   * two or more spaces (or a tab) past the first one nests under the item above it (one level).
+   * A one-line field is never a list, so a choice like "- 5" stays as typed.
+   * Escaped markers (\- \* \+) are already tokens by now, so they don't match.
+   */
+  const BULLET_LINE = /^([ \t]*)[-*+][ \t]+(\S.*)$/;
+  const indentWidth = (ws) => ws.replace(/\t/g, '    ').length;
+  function bulletLists(s, putBlock, html) {
+    if (s.indexOf('\n') < 0) return s;
+    const lines = s.split('\n');
+    const out = [];
+    for (let i = 0; i < lines.length; i++) {
+      let m = BULLET_LINE.exec(lines[i]);
+      if (!m) { out.push(lines[i]); continue; }
+      const base = indentWidth(m[1]);
+      const items = [];   // { text, sub: [text] }
+      let j = i;
+      for (; j < lines.length && (m = BULLET_LINE.exec(lines[j])); j++) {
+        const text = m[2].replace(/\s+$/, '');
+        if (indentWidth(m[1]) >= base + 2 && items.length) items[items.length - 1].sub.push(text);
+        else items.push({ text, sub: [] });
+      }
+      if (!html) {
+        out.push(items.map(it => ['• ' + it.text].concat(it.sub.map(x => '◦ ' + x)).join('\n')).join('\n'));
+      } else {
+        const ul = (arr) => putBlock('<ul>') + arr.join('') + putBlock('</ul>');
+        const li = (inner) => putBlock('<li>') + inner + putBlock('</li>');
+        out.push(ul(items.map(it => li(it.text + (it.sub.length ? ul(it.sub.map(li)) : '')))));
+      }
+      i = j - 1;
+    }
+    return out.join('\n');
+  }
+
   function pipeTables(s, put, html) {
     const lines = s.split('\n');
     const out = [];
@@ -448,9 +485,10 @@
     // 2. math
     s = extractMath(s, put, (tex, display) => renderMath(tex, display, mathMode, html));
     // 3. backslash escapes
-    s = s.replace(/\\([\\*_$^~`\[\]=;|<&#])/g, (m, c) => put(html ? (c === '<' ? '&lt;' : c === '&' ? '&amp;' : c) : c));
+    s = s.replace(/\\([\\*_$^~`\[\]=;|<&#+-])/g, (m, c) => put(html ? (c === '<' ? '&lt;' : c === '&' ? '&amp;' : c) : c));
     // 4. simple | tables |, then HTML tags
     s = pipeTables(s, (x) => (/^<\/?(table|tr|td|th)\b/.test(x) ? putBlock(x) : put(x)), html);
+    s = bulletLists(s, putBlock, html);
     s = s.replace(TAG_RE, (m, close, name, attrs) => {
       const n = name.toLowerCase();
       if (html) {
