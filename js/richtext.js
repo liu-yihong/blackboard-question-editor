@@ -2,6 +2,7 @@
  * Rich-text markup used inside every question field.
  *
  *   **bold**   _italic_   ^superscript^   ~subscript~   `code`
+ *   also as in Markdown: *italic*   __bold__   ***bold italic***   ~~strikethrough~~
  *   $inline math$   $$display math$$   (LaTeX)
  *   a small, sanitized set of HTML tags (<u>, <br>, <a href>, tables, MathML …)
  *   a backslash escapes a marker:  \*  \_  \$  \^  \~  \`  \[  \]  \;
@@ -346,6 +347,88 @@
     return out;
   }
 
+  /* ---------- emphasis:  *a*  _a_  **a**  __a__  ***a***  ---------- */
+  /*
+   * CommonMark's delimiter-run rules (https://spec.commonmark.org/0.31.2/#emphasis-and-strong-emphasis),
+   * so text pasted from Markdown renders the way it does elsewhere, with three guards for quiz text:
+   *   - a single * between letters or digits is literal (2*3*4, x*y), like _ inside snake_case;
+   *   - runs of four or more (____ fill-in lines, ****) are literal;
+   *   - a run can't open right before ) ] } or close right after ( [ {, so (___) stays a blank.
+   * Placeholder tokens (code, math, tags, escapes) count as punctuation.
+   */
+  const EM_PUNCT = /[\p{P}\p{S}]/u;
+  const EM_ALNUM = /[\p{L}\p{N}]/u;
+  function emphasis(s, html) {
+    const nodes = [];
+    const delims = [];
+    let text = '';
+    for (let i = 0; i < s.length;) {
+      const c = s[i];
+      if (c !== '*' && c !== '_') { text += c; i++; continue; }
+      let j = i;
+      while (s[j] === c) j++;
+      const len = j - i;
+      const before = i > 0 ? s[i - 1] : ' ', after = j < s.length ? s[j] : ' ';
+      const bS = /\s/.test(before), aS = /\s/.test(after);
+      const bP = EM_PUNCT.test(before), aP = EM_PUNCT.test(after);
+      const left = !aS && (!aP || bS || bP);
+      const right = !bS && (!bP || aS || aP);
+      let open, close;
+      if (c === '*') {
+        open = left; close = right;
+        if (len === 1 && EM_ALNUM.test(before) && EM_ALNUM.test(after)) open = close = false;
+      } else {
+        open = left && (!right || bP);
+        close = right && (!left || aP);
+      }
+      if (len > 3) open = close = false;
+      if (/[)\]}]/.test(after)) open = false;
+      if (/[(\[{]/.test(before)) close = false;
+      if (text) { nodes.push(text); text = ''; }
+      const d = { c, len, orig: len, open, close, pre: [], post: [] };
+      nodes.push(d);
+      if (open || close) delims.push(d);
+      i = j;
+    }
+    if (text) nodes.push(text);
+    if (!delims.length) return s;
+    // process emphasis (the spec's algorithm, without its openers_bottom speed-up: fields are short)
+    const st = delims;
+    let ci = 0;
+    while (ci < st.length) {
+      const k = st[ci];
+      if (!k.close) { ci++; continue; }
+      let oi = ci - 1;
+      for (; oi >= 0; oi--) {
+        const o = st[oi];
+        if (o.c !== k.c || !o.open) continue;
+        if ((o.close || k.open) && (o.orig + k.orig) % 3 === 0 && (o.orig % 3 || k.orig % 3)) continue;
+        break;
+      }
+      if (oi < 0) { if (k.open) ci++; else st.splice(ci, 1); continue; }
+      const o = st[oi];
+      const use = o.len >= 2 && k.len >= 2 ? 2 : 1;
+      const tag = use === 2 ? 'strong' : 'em';
+      o.len -= use;
+      k.len -= use;
+      if (html) { o.post.unshift('<' + tag + '>'); k.pre.push('</' + tag + '>'); }
+      st.splice(oi + 1, ci - oi - 1);
+      ci = oi + 1;
+      if (!o.len) { st.splice(oi, 1); ci--; }
+      if (!k.len) st.splice(ci, 1);
+    }
+    return nodes.map(n => (typeof n === 'string' ? n : n.pre.join('') + n.c.repeat(n.len) + n.post.join(''))).join('');
+  }
+  /** Emphasis in each stretch between block tokens (table cells, lists …), so tags can't straddle them. */
+  function emphasisOutsideBlocks(s, blocks, html) {
+    let out = '', last = 0;
+    s.replace(/(\d+)/g, (m, n, off) => {
+      if (blocks.has(+n)) { out += emphasis(s.slice(last, off), html) + m; last = off + m.length; }
+      return m;
+    });
+    return out + emphasis(s.slice(last), html);
+  }
+
   /**
    * Convert markup to HTML or to plain text.
    * opts.target: 'html' | 'plain';  opts.math: 'preview' | 'mathml' | 'latex' | 'unicode'
@@ -380,11 +463,9 @@
     });
     if (html) s = escapeMinimal(s);
     else s = decodeEntities(s);
-    // 5. inline markers
-    s = s.replace(/\*\*(?=\S)([\s\S]*?\S)\*\*/g, (m, x) => (html ? '<strong>' + x + '</strong>' : x));
-    s = s.replace(/(^|[\s(\[{"'‘“>\/-])_(?=[^\s_])([^\n]*?[^\s_\\])_(?=$|[\s.,;:!?)\]}"'’”<\/-])/g,
-      (m, pre, x) => pre + (html ? '<em>' + x + '</em>' : x));
-    s = s.replace(/(^|[^\\\w])_(?=[^\s_])([^\s_])_(?=$|\W)/g, (m, pre, x) => pre + (html ? '<em>' + x + '</em>' : x));
+    // 5. inline markers (emphasis never crosses a table cell or other block)
+    s = emphasisOutsideBlocks(s, blocks, html);
+    s = s.replace(/~~(?=[^\s~])([^\n]*?[^\s~])~~/g, (m, x) => (html ? '<s>' + x + '</s>' : x));
     s = s.replace(/\^(?=\S)([^\s^]+?)\^/g, (m, x) => (html ? '<sup>' + x + '</sup>' : scriptText(x, true)));
     s = s.replace(/~(?=\S)([^\s~]+?)~/g, (m, x) => (html ? '<sub>' + x + '</sub>' : scriptText(x, false)));
     // 6. line breaks (none next to block tags such as tables and lists)

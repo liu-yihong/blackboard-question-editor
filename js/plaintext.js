@@ -41,6 +41,18 @@
   const RE_BLANK_LINE = /^([A-Za-z][A-Za-z0-9_-]{0,39})\s*:\s*(.*)$/;
   const RE_TAG = /^\[([A-Za-z/+_]{1,9})\]\s*/;
 
+  /**
+   * Would this line be read as structure (a question, choice, Answer:, comment …)? Text that
+   * should stay a continuation is written with a \ in front. A line that already starts with
+   * \ gets another one when, once its \ is stripped, it would look like structure, so writing
+   * and reading are exact inverses and a leading \* that is markup (a literal *) is left alone.
+   */
+  function needsLineEscape(t) {
+    if (RE_QUESTION.test(t) || RE_OPTION.test(t) || RE_OPTION_STAR_AFTER.test(t) || RE_ANSWER.test(t) || RE_TOL.test(t) ||
+        RE_SAMPLE.test(t) || RE_FEEDBACK.test(t) || RE_TYPE.test(t) || RE_BLANK_LINE.test(t) || /^(#|\/\/)/.test(t)) return true;
+    return t[0] === '\\' && needsLineEscape(t.slice(1));
+  }
+
   function mapTag(t) {
     return TAGS[String(t || '').trim().toUpperCase()] || null;
   }
@@ -186,8 +198,8 @@
       gap = false;
       if (/^(#|\/\/)/.test(t)) return;
 
-      // escaped line: always a continuation
-      if (t[0] === '\\' && /^\\(\d|[a-zA-Z][.)]|\*|[A-Za-z][\w-]*\s*:)/.test(t)) {
+      // escaped line: always a continuation (a \ in front of anything else is markup, e.g. \*literal\*)
+      if (t[0] === '\\' && needsLineEscape(t.slice(1))) {
         gap = wasGap;
         if (!append(t.slice(1))) issues.push({ line: ln, level: 'warning', message: 'This line is outside any question and was ignored.' });
         gap = false;
@@ -250,9 +262,7 @@
 
   function escapeLine(line) {
     const t = line.trimStart();
-    if (RE_QUESTION.test(t) || RE_OPTION.test(t) || RE_OPTION_STAR_AFTER.test(t) || RE_ANSWER.test(t) || RE_TOL.test(t) ||
-        RE_SAMPLE.test(t) || RE_FEEDBACK.test(t) || RE_TYPE.test(t) || RE_BLANK_LINE.test(t) || /^(#|\/\/)/.test(t)) return '\\' + t;
-    return line;
+    return needsLineEscape(t) ? '\\' + t : line;
   }
   function multiline(first, rest) {
     const ls = String(rest || '').split('\n');

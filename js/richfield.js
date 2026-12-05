@@ -180,16 +180,30 @@
 
   const ENTITY_AT = /^&(#\d+|#x[0-9a-fA-F]+|[a-zA-Z]+);/;
   const ESCAPABLE = '\\*_$^~`[]=;|<&#';
-  const isWord = (c) => !!c && /[\p{L}\p{N}_]/u.test(c);
-  /** Escape typed text so it reads back literally (and stays readable in Text mode). */
+  const isAlnum = (c) => !!c && /[\p{L}\p{N}]/u.test(c);
+  const isSpace = (c) => !!c && /\s/.test(c);
+  /**
+   * Escape typed text so it reads back literally (and stays readable in Text mode).
+   * A run of * or _ is left bare only where it can never be read as emphasis (see the
+   * renderer's rules): between spaces (2 * 3), inside a word (snake_case, 2*3), or four
+   * or more long (a ______ fill-in line). At the edge of a text node the neighbour is
+   * unknown, so the run is escaped.
+   */
   function escText(s) {
     let o = '';
     for (let i = 0; i < s.length; i++) {
-      const c = s[i], p = s[i - 1] || '', n = s[i + 1] || '';
+      const c = s[i], n = s[i + 1] || '';
       if (c === '\\') o += !n || ESCAPABLE.includes(n) ? '\\\\' : c;
       else if (c === '$' || c === '`' || c === '^' || c === '~') o += '\\' + c;
-      else if (c === '*') o += p === '*' || n === '*' || !n || !p ? '\\*' : c;
-      else if (c === '_') o += p === '_' || n === '_' || (isWord(p) && isWord(n)) ? c : '\\_';
+      else if (c === '*' || c === '_') {
+        let j = i;
+        while (s[j] === c) j++;
+        const run = s.slice(i, j), b = s[i - 1] || '', a = s[j] || '';
+        const bare = run.length > 3 || (isSpace(b) && isSpace(a)) ||
+          (isAlnum(b) && isAlnum(a) && (c === '_' || run.length === 1));
+        o += bare ? run : run.replace(/[*_]/g, '\\$&');
+        i = j - 1;
+      }
       else if (c === '<') o += !n || /[a-zA-Z\/]/.test(n) ? '\\<' : c;
       else if (c === '&') o += ENTITY_AT.test(s.slice(i)) ? '\\&' : c;
       else o += c;
@@ -324,16 +338,16 @@
     return o.inline ? out.replace(/\n/g, ' ') : out;
   }
 
-  /* Prefer the short markers (**x**, _x_, ^x^, ~x~) wherever they render exactly like the tag. */
-  const MARKER = { strong: '**', em: '_', sup: '^', sub: '~' };
-  const SHORTABLE = /<(strong|em|sup|sub)>((?:(?!<\/?(?:strong|em|sup|sub)>)[\s\S])*?)<\/\1>/g;
+  /* Prefer the short markers (**x**, _x_, ^x^, ~x~, ~~x~~) wherever they render exactly like the tag. */
+  const MARKER = { strong: '**', em: '_', sup: '^', sub: '~', s: '~~' };
+  const SHORTABLE = /<(strong|em|sup|sub|s)>((?:(?!<\/?(?:strong|em|sup|sub|s)>)[\s\S])*?)<\/\1>/g;
   const normBox = typeof document !== 'undefined' ? document.createElement('template') : null;
   function rendered(markup) {
     normBox.innerHTML = BQ.rt.toHtml(markup, { math: 'latex' });
     return normBox.innerHTML;
   }
   function prettify(markup) {
-    if (!/<(strong|em|sup|sub)>/.test(markup)) return markup;
+    if (!/<(strong|em|sup|sub|s)>/.test(markup)) return markup;
     const want = rendered(markup);
     const keep = [];
     const restore = (x) => {
